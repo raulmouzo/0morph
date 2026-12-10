@@ -1,8 +1,8 @@
 import {
-  FlipHorizontal2,
-  FlipVertical2,
   RotateCcw,
   RotateCw,
+  TrianglesCenterlineDashedHorizontal,
+  TrianglesCenterlineDashedVertical,
   type LucideIcon,
 } from "lucide-react"
 
@@ -66,13 +66,13 @@ export function TransformSettings({
       />
       <ToolButton
         label="Flip horizontally"
-        icon={FlipHorizontal2}
+        icon={TrianglesCenterlineDashedVertical}
         pressed={geometry.flipHorizontal}
         onClick={() => onChange(flipGeometry(geometry, "horizontal"))}
       />
       <ToolButton
         label="Flip vertically"
-        icon={FlipVertical2}
+        icon={TrianglesCenterlineDashedHorizontal}
         pressed={geometry.flipVertical}
         onClick={() => onChange(flipGeometry(geometry, "vertical"))}
       />
