@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 
 import type { RenderOutput } from "@/lib/image/engine-protocol"
+import { errorMessage } from "@/lib/image/engine-error"
 import { getImageEngine, type ImageEngine } from "@/lib/image/engine-client"
 import { createLatestRunner } from "@/lib/image/latest-runner"
 import { FORMATS, type Geometry, type ImageRecipe } from "@/lib/image/recipe"
@@ -61,10 +62,7 @@ function useEngineOutput<Input>(
             error: null,
           })
         } else {
-          const error =
-            result.error instanceof Error
-              ? result.error.message
-              : String(result.error)
+          const error = errorMessage(result.error)
           setState((previous) => ({
             key,
             input: next,

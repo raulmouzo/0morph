@@ -5,12 +5,21 @@ export type RenderOutput = {
   data: ArrayBuffer
   width: number
   height: number
+  adjusted?: boolean
+}
+
+export type EngineImageInfo = ImageInfo & {
+  previewWidth: number
+  previewHeight: number
 }
 
 /** Commands the image engine worker understands, with their payloads. */
 export type EngineCommands = {
   /** Decodes an image and keeps it in the worker under `key`. */
-  open: { params: { key: string; data: ArrayBuffer }; result: ImageInfo }
+  open: {
+    params: { key: string; data: ArrayBuffer; maxDimension?: number }
+    result: EngineImageInfo
+  }
   /** Applies a recipe to an open image and returns the encoded file. */
   render: {
     params: { key: string; recipe: ImageRecipe }
@@ -37,4 +46,4 @@ export type EngineRequest = {
 
 export type EngineResponse =
   | { id: number; ok: true; result: EngineCommands[EngineCommand]["result"] }
-  | { id: number; ok: false; error: string }
+  | { id: number; ok: false; error: string; fatal?: boolean }

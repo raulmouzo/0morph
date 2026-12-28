@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { Button, buttonVariants } from "@/components/ui/button"
 import { renderBatch, type BatchJob } from "@/lib/image/batch"
-import { getImageEngine } from "@/lib/image/engine-client"
+import { errorMessage } from "@/lib/image/engine-error"
 import { formatBytes, formatSizeChange } from "@/lib/image/format"
 import { cn } from "@/lib/utils"
 
@@ -12,15 +12,16 @@ const ZIP_NAME = "0morph-images.zip"
 
 type ExportState =
   | { status: "idle" }
-  | { status: "running"; done: number }
+  | { status: "running"; done: number; total: number }
   | {
       status: "done"
       jobs: BatchJob[]
-      url: string
+      url: string | null
       zipSize: number
       originalSize: number
       outputSize: number
-      failed: string[]
+      adjusted: number
+      failed: { name: string; error: string }[]
     }
   | { status: "error"; message: string }
 
@@ -56,39 +57,45 @@ export function BatchExport({
   async function run() {
     const controller = new AbortController()
     abortRef.current = controller
-    setState({ status: "running", done: 0 })
+    setState({ status: "running", done: 0, total: jobs.length })
     try {
-      const results = await renderBatch(getImageEngine(), jobs, {
+      const results = await renderBatch(jobs, {
         signal: controller.signal,
-        onProgress: (done) => setState({ status: "running", done }),
+        onProgress: (done) =>
+          setState({ status: "running", done, total: jobs.length }),
       })
       const rendered = results.filter((result) => result.ok)
-      const zip = await downloadZip(
-        rendered.map(({ name, data }) => ({ name, input: data }))
-      ).blob()
-      const zipUrl = URL.createObjectURL(zip)
+      const zip = rendered.length
+        ? await downloadZip(
+            rendered.map(({ name, data }) => ({ name, input: data }))
+          ).blob()
+        : null
+      controller.signal.throwIfAborted()
+      const zipUrl = zip ? URL.createObjectURL(zip) : null
       setState({
         status: "done",
         jobs,
         url: zipUrl,
-        zipSize: zip.size,
+        zipSize: zip?.size ?? 0,
         originalSize: rendered.reduce((sum, r) => sum + r.file.size, 0),
         outputSize: rendered.reduce((sum, r) => sum + r.data.byteLength, 0),
-        failed: results.filter((r) => !r.ok).map((r) => r.file.name),
+        adjusted: rendered.filter((r) => r.adjusted).length,
+        failed: results
+          .filter((r) => !r.ok)
+          .map((r) => ({ name: r.file.name, error: r.error })),
       })
-      if (rendered.length > 0) saveFile(zipUrl, ZIP_NAME)
+      if (zipUrl) saveFile(zipUrl, ZIP_NAME)
     } catch (error) {
       if (controller.signal.aborted) {
         setState({ status: "idle" })
       } else {
-        const message = error instanceof Error ? error.message : String(error)
+        const message = errorMessage(error, "Couldn't export these images")
         setState({ status: "error", message })
       }
     }
   }
 
-  // A finished export only describes the images and settings it used.
-  const current = state.status === "done" && state.jobs === jobs ? state : null
+  const current = state.status === "done" ? state : null
 
   return (
     <>
@@ -98,19 +105,19 @@ export function BatchExport({
             role="progressbar"
             aria-label="Exporting images"
             aria-valuemin={0}
-            aria-valuemax={jobs.length}
+            aria-valuemax={state.total}
             aria-valuenow={state.done}
             className="h-1 w-full overflow-hidden rounded-full bg-foreground/15"
           >
             <div
               className="h-full bg-primary transition-[width]"
-              style={{ width: `${(state.done / jobs.length) * 100}%` }}
+              style={{ width: `${(state.done / state.total) * 100}%` }}
             />
           </div>
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" aria-hidden />
-              {state.done} / {jobs.length}
+              {state.done} / {state.total}
             </span>
             <Button
               variant="ghost"
@@ -138,36 +145,58 @@ export function BatchExport({
           className="flex flex-col gap-2 font-mono text-xs"
           aria-live="polite"
         >
-          <p className="text-muted-foreground">
-            {formatBytes(current.originalSize)} →{" "}
-            <span className="text-foreground">
-              {formatBytes(current.outputSize)}
-            </span>{" "}
-            <span
-              className={
-                current.outputSize <= current.originalSize
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-destructive"
-              }
-            >
-              ({formatSizeChange(current.originalSize, current.outputSize)})
-            </span>
-          </p>
-          {current.failed.length > 0 && (
-            <p role="alert" className="text-destructive">
-              Couldn&apos;t process: {current.failed.join(", ")}
+          {current.jobs !== jobs && (
+            <p className="text-muted-foreground">
+              Last export · settings have since changed
             </p>
           )}
-          <a
-            href={current.url}
-            download={ZIP_NAME}
-            className={cn(
-              buttonVariants({ variant: "link", size: "sm" }),
-              "self-start px-0"
-            )}
-          >
-            Save the ZIP again ({formatBytes(current.zipSize)})
-          </a>
+          {current.url ? (
+            <p className="text-muted-foreground">
+              {formatBytes(current.originalSize)} →{" "}
+              <span className="text-foreground">
+                {formatBytes(current.outputSize)}
+              </span>{" "}
+              <span
+                className={
+                  current.outputSize <= current.originalSize
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-destructive"
+                }
+              >
+                ({formatSizeChange(current.originalSize, current.outputSize)})
+              </span>
+            </p>
+          ) : (
+            <p className="text-muted-foreground">No images were exported.</p>
+          )}
+          {current.failed.length > 0 && (
+            <ul role="alert" className="text-destructive">
+              {current.failed.map(({ name, error }) => (
+                <li key={name}>
+                  Couldn&apos;t process {name}: {error}
+                </li>
+              ))}
+            </ul>
+          )}
+          {current.adjusted > 0 && (
+            <p className="text-muted-foreground">
+              {current.adjusted}{" "}
+              {current.adjusted === 1 ? "image was" : "images were"} reduced to
+              fit browser memory. Original files are kept.
+            </p>
+          )}
+          {current.url && (
+            <a
+              href={current.url}
+              download={ZIP_NAME}
+              className={cn(
+                buttonVariants({ variant: "link", size: "sm" }),
+                "self-start px-0"
+              )}
+            >
+              Save the ZIP again ({formatBytes(current.zipSize)})
+            </a>
+          )}
         </div>
       )}
 

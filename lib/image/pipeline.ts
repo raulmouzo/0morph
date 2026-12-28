@@ -60,10 +60,34 @@ export function openSource(
   vips: VipsInstance,
   data: ArrayBuffer | Uint8Array
 ): Vips.Image {
+  return openImage(vips, data).image
+}
+
+/** Reads original metadata and retains only a reduced decoded copy for previews. */
+export function openImage(
+  vips: VipsInstance,
+  data: ArrayBuffer | Uint8Array,
+  maxDimension?: number
+) {
   return withOwned((own) => {
     const decoded = own(vips.Image.newFromBuffer(data))
     const upright = own(decoded.autorot())
-    return upright.copyMemory()
+    const info = readInfo(upright)
+    const scale = maxDimension
+      ? Math.min(1, maxDimension / Math.max(info.width, info.height))
+      : 1
+    const preview =
+      scale < 1
+        ? resizeTo(
+            upright,
+            {
+              width: Math.max(1, Math.round(info.width * scale)),
+              height: Math.max(1, Math.round(info.height * scale)),
+            },
+            own
+          )
+        : upright
+    return { image: preview.copyMemory(), info }
   })
 }
 
@@ -111,11 +135,13 @@ function applyGeometry(source: Vips.Image, geometry: Geometry, own: Own) {
 
 function encode(
   image: Vips.Image,
-  { format, quality, stripMetadata }: Encoding
+  { format, quality, stripMetadata }: Encoding,
+  preview: boolean
 ) {
   const keep = stripMetadata ? "none" : "all"
   switch (format) {
     case "jpeg":
+      if (preview) return image.jpegsaveBuffer({ Q: quality, keep })
       // mozjpeg tuning, the same set sharp enables with `mozjpeg: true`.
       return image.jpegsaveBuffer({
         Q: quality,
@@ -128,21 +154,25 @@ function encode(
         keep,
       })
     case "png":
-      return image.pngsaveBuffer({ compression: 9, keep })
+      return image.pngsaveBuffer({ compression: preview ? 1 : 9, keep })
     case "webp":
       return image.webpsaveBuffer({ Q: quality, keep })
     case "avif":
       return image.heifsaveBuffer({
         Q: quality,
         compression: "av1",
-        effort: AVIF_EFFORT,
+        effort: preview ? 0 : AVIF_EFFORT,
         keep,
       })
   }
 }
 
 /** Applies `recipe` to an image opened with `openSource` and encodes it. */
-export function render(source: Vips.Image, recipe: ImageRecipe): RenderResult {
+export function render(
+  source: Vips.Image,
+  recipe: ImageRecipe,
+  { preview = false }: { preview?: boolean } = {}
+): RenderResult {
   return withOwned((own) => {
     let image = applyGeometry(source, recipe.geometry, own)
     if (recipe.encoding.stripMetadata && hasIcc(image)) {
@@ -154,7 +184,7 @@ export function render(source: Vips.Image, recipe: ImageRecipe): RenderResult {
       image = own(image.flatten({ background: JPEG_BACKGROUND }))
     }
     return {
-      data: encode(image, recipe.encoding),
+      data: encode(image, recipe.encoding, preview),
       width: image.width,
       height: image.height,
     }

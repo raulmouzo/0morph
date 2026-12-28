@@ -1,4 +1,6 @@
 import type Vips from "wasm-vips"
+import { errorMessage, isFatalEngineError } from "./engine-error"
+import { encodingMemoryRisk, exportPlan, previewRecipe } from "./memory-budget"
 
 import type {
   EngineCommand,
@@ -7,8 +9,7 @@ import type {
   EngineResponse,
 } from "./engine-protocol"
 import {
-  openSource,
-  readInfo,
+  openImage,
   render,
   renderReference,
   type RenderResult,
@@ -31,7 +32,10 @@ type Handlers = {
   ) => CommandResult<C>
 }
 
-const sources = new Map<string, Vips.Image>()
+const sources = new Map<
+  string,
+  ReturnType<typeof openImage> & { preview: boolean }
+>()
 
 function getSource(key: string) {
   const source = sources.get(key)
@@ -58,20 +62,48 @@ function transferable({ data, width, height }: RenderResult) {
 }
 
 const handlers: Handlers = {
-  open(vips, { key, data }) {
-    sources.get(key)?.delete()
-    const source = openSource(vips, data)
-    sources.set(key, source)
-    return { result: readInfo(source) }
+  open(vips, { key, data, maxDimension }) {
+    sources.get(key)?.image.delete()
+    sources.delete(key)
+    const source = openImage(vips, data, maxDimension)
+    sources.set(key, { ...source, preview: maxDimension !== undefined })
+    return {
+      result: {
+        ...source.info,
+        previewWidth: source.image.width,
+        previewHeight: source.image.height,
+      },
+    }
   },
   render(_vips, { key, recipe }) {
-    return transferable(render(getSource(key), recipe))
+    const source = getSource(key)
+    const plan = exportPlan(source.info, recipe)
+    const effective = source.preview
+      ? previewRecipe(source.info, source.image, plan.recipe)
+      : plan.recipe
+    const risk = encodingMemoryRisk(source.image, effective)
+    if (risk) throw new Error(risk)
+    const output = transferable(
+      render(source.image, effective, { preview: source.preview })
+    )
+    return {
+      ...output,
+      result: { ...output.result, adjusted: !source.preview && plan.adjusted },
+    }
   },
   reference(_vips, { key, geometry }) {
-    return transferable(renderReference(getSource(key), geometry))
+    const source = getSource(key)
+    const recipe = {
+      geometry,
+      encoding: { format: "png" as const, quality: 100, stripMetadata: true },
+    }
+    const effective = source.preview
+      ? previewRecipe(source.info, source.image, recipe)
+      : recipe
+    return transferable(renderReference(source.image, effective.geometry))
   },
   close(_vips, { key }) {
-    sources.get(key)?.delete()
+    sources.get(key)?.image.delete()
     sources.delete(key)
     return { result: null }
   },
@@ -86,6 +118,21 @@ async function loadVips(): Promise<VipsInstance> {
 }
 
 const vipsReady = loadVips()
+
+function debugMemory(
+  vips: VipsInstance,
+  command: EngineCommand,
+  phase: string
+) {
+  if (process.env.NODE_ENV === "production") return
+  // These optional diagnostics are absent from some wasm-vips builds.
+  const runtime = vips as unknown as { HEAPU8?: Uint8Array }
+  console.debug("Image engine memory", {
+    command,
+    phase,
+    heapBytes: runtime.HEAPU8?.byteLength,
+  })
+}
 
 function handle(vips: VipsInstance, request: EngineRequest) {
   // The request union guarantees params match the command; TypeScript can't
@@ -104,17 +151,50 @@ function respond(response: EngineResponse, transfer: Transferable[] = []) {
 // Requests run strictly in arrival order, so a `close` can never overtake
 // the `open` it belongs to.
 let queue = Promise.resolve()
+let broken = false
 
 self.addEventListener("message", (event: MessageEvent<EngineRequest>) => {
   const request = event.data
   queue = queue.then(async () => {
+    if (broken) return
+    let vips: VipsInstance | undefined
     try {
-      const vips = await vipsReady
+      vips = await vipsReady
+      debugMemory(vips, request.command, "before")
       const { result, transfer } = handle(vips, request)
+      debugMemory(vips, request.command, "after")
       respond({ id: request.id, ok: true, result }, transfer)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      respond({ id: request.id, ok: false, error: message })
+      const fatal = !vips || isFatalEngineError(error)
+      broken = fatal
+      let detail = ""
+      // Reading diagnostics can itself trap after a fatal runtime error.
+      try {
+        const diagnostics = vips as unknown as {
+          Error?: { buffer?: () => string }
+        }
+        detail = errorMessage(diagnostics?.Error?.buffer?.(), "")
+      } catch {}
+      const context =
+        request.command === "render"
+          ? ` encoding to ${request.params.recipe.encoding.format.toUpperCase()}`
+          : " processing this image"
+      const message = fatal
+        ? `The image engine failed${context}, possibly because it ran out of memory. Try a smaller image.`
+        : errorMessage(error)
+      if (process.env.NODE_ENV !== "production") {
+        console.debug("Image engine failure", {
+          command: request.command,
+          fatal,
+          detail,
+        })
+      }
+      respond({
+        id: request.id,
+        ok: false,
+        error: detail ? `${message} ${detail}` : message,
+        fatal,
+      })
     }
   })
 })
