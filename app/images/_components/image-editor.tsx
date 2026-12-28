@@ -18,11 +18,11 @@ import { useFullscreen } from "@/hooks/use-fullscreen"
 import { usePasteImages } from "@/hooks/use-paste-images"
 import type { BatchJob } from "@/lib/image/batch"
 import { formatBytes, sourceFormatLabel } from "@/lib/image/format"
+import { exportPlan, PREVIEW_MAX_DIMENSION } from "@/lib/image/memory-budget"
 import {
   applyCrop,
   FORMATS,
   initialRecipe,
-  isIdentityGeometry,
   isOptimizedForWeb,
   optimizeForWeb,
   sameGeometry,
@@ -49,7 +49,7 @@ import { CanvasImage, ImageCanvas, type CanvasOverlays } from "./image-canvas"
 import { ImageStats } from "./image-stats"
 import { SettingsAccordion, type SectionId } from "./settings-accordion"
 import { useCropMode } from "./use-crop-mode"
-import { useEngineImage } from "./use-engine-image"
+import { useEngineImage, useNativeImageSize } from "./use-engine-image"
 import { useReference, useRender } from "./use-render"
 import { WebPresetButton } from "./web-preset-button"
 
@@ -201,6 +201,7 @@ function Editor({
   const { file, previewUrl } = selected
 
   const image = useEngineImage(file)
+  const nativeSize = useNativeImageSize(previewUrl)
   // Each image has its own recipe, starting from its own format.
   const [recipes, setRecipes] = useState<Record<string, ImageRecipe>>({})
   const recipeOf = (asset: Asset) =>
@@ -232,10 +233,7 @@ function Editor({
   )
   const key = image.status === "ready" ? image.key : null
   const { output, pending, error } = useRender(key, recipe)
-  // The original already matches an untransformed output, so the lossless
-  // reference is only rendered once the geometry changes.
-  const identity = isIdentityGeometry(recipe.geometry)
-  const reference = useReference(identity ? null : key, recipe.geometry)
+  const reference = useReference(key, recipe.geometry)
 
   const updateGeometry = (changes: Partial<Geometry>) =>
     setRecipe((current) => ({
@@ -250,7 +248,8 @@ function Editor({
       encoding: { ...current.encoding, ...changes },
     }))
 
-  const sourceSize = image.status === "ready" ? image.info : null
+  const sourceSize = image.status === "ready" ? image.info : nativeSize
+  const plan = sourceSize ? exportPlan(sourceSize, recipe) : null
   const setCrop = (crop: CropRect | null) => {
     if (!sourceSize) return
     setRecipe((current) => ({
@@ -262,7 +261,6 @@ function Editor({
     imageKey: key,
     geometry: recipe.geometry,
     source: sourceSize ?? { width: 1, height: 1 },
-    previewUrl,
     onApply: setCrop,
   })
 
@@ -282,17 +280,15 @@ function Editor({
   // catches up with an edit to the geometry, that stale pair is blurred.
   const frameGeometry = output?.input.geometry ?? null
   const beforeReady =
-    !frameGeometry ||
-    isIdentityGeometry(frameGeometry) ||
-    (reference.output !== null &&
-      sameGeometry(reference.output.input, frameGeometry))
-  const beforeSrc =
-    !output || isIdentityGeometry(output.input.geometry)
-      ? previewUrl
-      : beforeReady
-        ? reference.output!.url
-        : output.url
+    frameGeometry !== null &&
+    reference.output !== null &&
+    sameGeometry(reference.output.input, frameGeometry)
+  const beforeSrc = beforeReady
+    ? reference.output!.url
+    : (output?.url ?? previewUrl)
   const settling =
+    !error &&
+    !reference.error &&
     frameGeometry !== null &&
     (!sameGeometry(frameGeometry, recipe.geometry) || !beforeReady)
 
@@ -364,13 +360,12 @@ function Editor({
     ),
     bottomRight: !cropMode.active && output && (
       <ImageStats
-        label="After"
+        label="Preview"
         align="end"
         format={FORMATS[output.input.encoding.format].label}
         size={output.size}
         width={output.width}
         height={output.height}
-        originalSize={file.size}
       />
     ),
   }
@@ -532,6 +527,18 @@ function Editor({
               active={isOptimizedForWeb(recipe)}
               onApply={() => setRecipe(optimizeForWeb)}
             />
+            <p className="text-xs text-muted-foreground">
+              Fast preview · up to {PREVIEW_MAX_DIMENSION} px. Detail and
+              compression are approximate. Downloads are processed from the
+              original.
+            </p>
+            {plan?.adjusted && (
+              <p className="text-xs text-muted-foreground" role="status">
+                {recipe.encoding.format.toUpperCase()} download will be reduced
+                to {plan.size.width} × {plan.size.height} to fit browser memory.
+                The original is kept.
+              </p>
+            )}
             <SettingsAccordion
               open={openSection}
               onOpenChange={changeSection}
@@ -555,21 +562,19 @@ function Editor({
               onGeometryChange={updateGeometry}
               onEncodingChange={updateEncoding}
             />
-            {/* The result describes the applied edits, not a crop draft. */}
-            {!cropMode.active && (
-              <OutputSummary
-                sourceName={file.name}
-                sourceSize={file.size}
-                output={output}
-                pending={pending}
-                error={error}
-                downloadLabel={batch ? "Download this image" : "Download"}
-              >
-                {batch && <BatchExport jobs={jobs} shared={uniform} />}
-              </OutputSummary>
-            )}
           </>
         )}
+        {/* Loading another preview must not cancel an independent export. */}
+        <div hidden={cropMode.active || image.status !== "ready"}>
+          <OutputSummary
+            file={file}
+            info={image.status === "ready" ? image.info : null}
+            recipe={recipe}
+            error={error}
+            downloadLabel={batch ? "Download this image" : "Download"}
+          />
+        </div>
+        {batch && <BatchExport jobs={jobs} shared={uniform} />}
       </aside>
     </div>
   )

@@ -25,20 +25,17 @@ export function useCropMode({
   imageKey,
   geometry,
   source,
-  previewUrl,
   onApply,
 }: {
   imageKey: string | null
   geometry: Geometry
   source: Size
-  previewUrl: string
   onApply: (crop: CropRect) => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const oriented = orientedSize(source, geometry)
 
   const { rotate, flipHorizontal, flipVertical } = geometry
-  const upright = rotate === 0 && !flipHorizontal && !flipVertical
   const backdropGeometry = useMemo<Geometry>(
     () => ({
       ...IDENTITY_GEOMETRY,
@@ -49,11 +46,7 @@ export function useCropMode({
     }),
     [rotate, flipHorizontal, flipVertical]
   )
-  // The original file already shows the upright image.
-  const backdrop = useReference(
-    draft && !upright ? imageKey : null,
-    backdropGeometry
-  )
+  const backdrop = useReference(draft ? imageKey : null, backdropGeometry)
 
   return {
     active: draft !== null,
@@ -61,7 +54,7 @@ export function useCropMode({
     aspect: draft?.aspect ?? null,
     /** Size of the image the crop box is drawn over. */
     size: oriented,
-    src: upright ? previewUrl : (backdrop.output?.url ?? null),
+    src: backdrop.output?.url ?? null,
     pending: backdrop.pending,
     start() {
       setDraft({

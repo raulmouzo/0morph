@@ -1,4 +1,5 @@
-import type { ImageEngine } from "./engine-client"
+import { ImageEngine } from "./engine-client"
+import { errorMessage } from "./engine-error"
 import { outputFileName } from "./format"
 import type { ImageRecipe } from "./recipe"
 
@@ -10,6 +11,7 @@ export type BatchResult =
       data: ArrayBuffer
       width: number
       height: number
+      adjusted?: boolean
     }
   | { ok: false; file: File; name: string; error: string }
 
@@ -36,17 +38,20 @@ export function uniqueNames(names: string[]) {
 export type BatchJob = { file: File; recipe: ImageRecipe }
 
 /**
- * Renders every file with its own recipe, one after another, so only one
- * image is decoded in the engine at a time. Failures are reported per file
- * instead of stopping the batch.
+ * Renders files sequentially in disposable runtimes so neither accumulated
+ * codec memory nor a fatal batch error can break the preview engine.
  */
 export async function renderBatch(
-  engine: ImageEngine,
   jobs: BatchJob[],
   {
     signal,
     onProgress,
-  }: { signal?: AbortSignal; onProgress?: (done: number) => void } = {}
+    createEngine = () => new ImageEngine(),
+  }: {
+    signal?: AbortSignal
+    onProgress?: (done: number) => void
+    createEngine?: () => ImageEngine
+  } = {}
 ): Promise<BatchResult[]> {
   const names = uniqueNames(
     jobs.map(({ file, recipe }) =>
@@ -59,17 +64,23 @@ export async function renderBatch(
     signal?.throwIfAborted()
     const name = names[index]
     const key = crypto.randomUUID()
+    const engine = createEngine()
+    const abort = () => engine.dispose()
+    signal?.addEventListener("abort", abort, { once: true })
     try {
       const data = await file.arrayBuffer()
       await engine.call("open", { key, data }, [data])
       const output = await engine.call("render", { key, recipe })
       results.push({ ok: true, file, name, ...output })
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      signal?.throwIfAborted()
+      const message = errorMessage(error)
       results.push({ ok: false, file, name, error: message })
     } finally {
-      await engine.call("close", { key }).catch(() => {})
+      signal?.removeEventListener("abort", abort)
+      engine.dispose()
     }
+    signal?.throwIfAborted()
     onProgress?.(index + 1)
   }
 

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { openSource, readInfo, render, renderReference } from "./pipeline"
+import {
+  openImage,
+  openSource,
+  readInfo,
+  render,
+  renderReference,
+} from "./pipeline"
 import {
   flipGeometry,
   IDENTITY_GEOMETRY,
@@ -11,6 +17,7 @@ import {
   type ImageRecipe,
 } from "./recipe"
 import { loadVips, readSample, SAMPLES } from "./test-utils"
+import { previewRecipe } from "./memory-budget"
 
 const LOADERS = {
   jpeg: "jpegload_buffer",
@@ -28,6 +35,79 @@ const recipe = (
 })
 
 describe("openSource", () => {
+  it("keeps crop and rotation aligned between a proxy and an original export", async () => {
+    const vips = await loadVips()
+    const width = 160,
+      height = 120
+    const pixels = Uint8Array.from(
+      { length: width * height },
+      (_, i) => (i % width) + Math.floor(i / width) / 2
+    )
+    const original = vips.Image.newFromMemory(
+      pixels,
+      width,
+      height,
+      1,
+      vips.BandFormat.uchar
+    )
+    const reduced = openImage(vips, original.pngsaveBuffer(), 80)
+    const edits = recipe(
+      { format: "png" },
+      {
+        rotate: 90,
+        flipHorizontal: true,
+        crop: { x: 25, y: 25, width: 50, height: 50 },
+        resize: { width: 24, height: 16, keepAspect: false },
+      }
+    )
+    const fullOutput = render(original, edits)
+    const proxyOutput = render(
+      reduced.image,
+      previewRecipe(reduced.info, reduced.image, edits),
+      { preview: true }
+    )
+    const full = vips.Image.newFromBuffer(fullOutput.data)
+    const proxy = vips.Image.newFromBuffer(proxyOutput.data)
+    try {
+      expect({ width: proxy.width, height: proxy.height }).toEqual({
+        width: full.width,
+        height: full.height,
+      })
+      for (const [x, y] of [
+        [3, 3],
+        [12, 8],
+        [20, 12],
+      ]) {
+        expect(
+          Math.abs(full.getpoint(x, y)[0] - proxy.getpoint(x, y)[0])
+        ).toBeLessThanOrEqual(2)
+      }
+    } finally {
+      full.delete()
+      proxy.delete()
+      reduced.image.delete()
+      original.delete()
+    }
+  })
+  it.each(SAMPLES)(
+    "retains original metadata but only small decoded pixels for %s",
+    async (name) => {
+      const vips = await loadVips()
+      const bytes = await readSample(name)
+      const original = openSource(vips, bytes)
+      const reduced = openImage(vips, bytes, 64)
+      try {
+        expect(reduced.info).toEqual(readInfo(original))
+        expect(
+          Math.max(reduced.image.width, reduced.image.height)
+        ).toBeLessThanOrEqual(64)
+        expect(original.width).toBeGreaterThan(reduced.image.width)
+      } finally {
+        original.delete()
+        reduced.image.delete()
+      }
+    }
+  )
   it.each(SAMPLES)("decodes %s", async (name) => {
     const vips = await loadVips()
     const source = openSource(vips, await readSample(name))
