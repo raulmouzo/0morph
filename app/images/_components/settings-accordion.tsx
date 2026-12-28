@@ -13,6 +13,7 @@ import {
   outputSize,
   type Encoding,
   type Geometry,
+  type GeometryTransform,
   type ImageRecipe,
 } from "@/lib/image/recipe"
 import { CropSettings } from "./crop-settings"
@@ -61,6 +62,7 @@ export function SettingsAccordion({
   recipe,
   info,
   crop,
+  onTransform,
   onGeometryChange,
   onEncodingChange,
 }: {
@@ -76,6 +78,7 @@ export function SettingsAccordion({
     onCancel: () => void
     onRemove: () => void
   }
+  onTransform: (transform: GeometryTransform) => void
   onGeometryChange: (changes: Partial<Geometry>) => void
   onEncodingChange: (changes: Partial<Encoding>) => void
 }) {
@@ -93,7 +96,7 @@ export function SettingsAccordion({
           Transform
         </AccordionTrigger>
         <AccordionPanel>
-          <TransformSettings geometry={geometry} onChange={onGeometryChange} />
+          <TransformSettings geometry={geometry} onTransform={onTransform} />
         </AccordionPanel>
       </AccordionItem>
 

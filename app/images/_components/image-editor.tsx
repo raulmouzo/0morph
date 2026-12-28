@@ -26,9 +26,11 @@ import {
   isOptimizedForWeb,
   optimizeForWeb,
   sameGeometry,
+  transformRecipe,
   type CropRect,
   type Encoding,
   type Geometry,
+  type GeometryTransform,
   type ImageRecipe,
 } from "@/lib/image/recipe"
 import {
@@ -240,6 +242,8 @@ function Editor({
       ...current,
       geometry: { ...current.geometry, ...changes },
     }))
+  const applyTransform = (transform: GeometryTransform) =>
+    setRecipe((current) => transformRecipe(current, transform))
   const updateEncoding = (changes: Partial<Encoding>) =>
     setRecipe((current) => ({
       ...current,
@@ -547,6 +551,7 @@ function Editor({
                   changeSection(null)
                 },
               }}
+              onTransform={applyTransform}
               onGeometryChange={updateGeometry}
               onEncodingChange={updateEncoding}
             />

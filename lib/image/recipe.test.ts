@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import {
   applyCrop,
+  flipGeometry,
+  transformRecipe,
+  type GeometryTransform,
   cropPixels,
   IDENTITY_GEOMETRY,
   initialRecipe,
@@ -144,4 +147,111 @@ describe("sameGeometry", () => {
     expect(sameGeometry(IDENTITY_GEOMETRY, { ...IDENTITY_GEOMETRY })).toBe(true)
     expect(sameGeometry(IDENTITY_GEOMETRY, rotated)).toBe(false)
   })
+})
+
+describe("transformRecipe", () => {
+  const recipes = [
+    {
+      ...initialRecipe("image/jpeg"),
+      geometry: geometry({
+        rotate: 90,
+        flipHorizontal: true,
+        crop: { x: 10, y: 20, width: 30, height: 40 },
+        resize: { width: 400, height: 200, keepAspect: true },
+        maxDimension: 1280,
+      }),
+    },
+    {
+      ...initialRecipe("image/png"),
+      geometry: geometry({
+        rotate: 270,
+        flipVertical: true,
+        crop: { x: 5, y: 15, width: 50, height: 60 },
+        resize: { width: 150, height: 300, keepAspect: false },
+        maxDimension: 2560,
+      }),
+    },
+  ]
+
+  it.each<{
+    name: string
+    transform: GeometryTransform
+    expected: Partial<Geometry>[]
+  }>([
+    {
+      name: "clockwise rotation",
+      transform: (g) => rotateGeometry(g, "clockwise"),
+      expected: [
+        {
+          rotate: 180,
+          flipHorizontal: false,
+          flipVertical: true,
+          crop: { x: 40, y: 10, width: 40, height: 30 },
+          resize: { width: 200, height: 400, keepAspect: true },
+        },
+        {
+          rotate: 0,
+          flipHorizontal: true,
+          flipVertical: false,
+          crop: { x: 25, y: 5, width: 60, height: 50 },
+          resize: { width: 300, height: 150, keepAspect: false },
+        },
+      ],
+    },
+    {
+      name: "counterclockwise rotation",
+      transform: (g) => rotateGeometry(g, "counterclockwise"),
+      expected: [
+        {
+          rotate: 0,
+          flipHorizontal: false,
+          flipVertical: true,
+          crop: { x: 20, y: 60, width: 40, height: 30 },
+          resize: { width: 200, height: 400, keepAspect: true },
+        },
+        {
+          rotate: 180,
+          flipHorizontal: true,
+          flipVertical: false,
+          crop: { x: 15, y: 45, width: 60, height: 50 },
+          resize: { width: 300, height: 150, keepAspect: false },
+        },
+      ],
+    },
+    {
+      name: "horizontal flip",
+      transform: (g) => flipGeometry(g, "horizontal"),
+      expected: [
+        {
+          flipHorizontal: false,
+          crop: { x: 60, y: 20, width: 30, height: 40 },
+        },
+        { flipHorizontal: true, crop: { x: 45, y: 15, width: 50, height: 60 } },
+      ],
+    },
+    {
+      name: "vertical flip",
+      transform: (g) => flipGeometry(g, "vertical"),
+      expected: [
+        { flipVertical: true, crop: { x: 10, y: 40, width: 30, height: 40 } },
+        { flipVertical: false, crop: { x: 5, y: 25, width: 50, height: 60 } },
+      ],
+    },
+  ])(
+    "applies $name to each recipe's own geometry",
+    ({ transform, expected }) => {
+      const before = structuredClone(recipes)
+      const transformed = recipes.map((recipe) =>
+        transformRecipe(recipe, transform)
+      )
+      transformed.forEach((recipe, i) => {
+        expect(recipe.geometry).toEqual({
+          ...before[i].geometry,
+          ...expected[i],
+        })
+        expect(recipe.encoding).toBe(recipes[i].encoding)
+      })
+      expect(recipes).toEqual(before)
+    }
+  )
 })

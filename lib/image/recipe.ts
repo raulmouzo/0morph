@@ -80,6 +80,15 @@ export type ImageRecipe = {
   encoding: Encoding
 }
 
+export type GeometryTransform = (geometry: Geometry) => Geometry
+
+export function transformRecipe(
+  recipe: ImageRecipe,
+  transform: GeometryTransform
+): ImageRecipe {
+  return { ...recipe, geometry: transform(recipe.geometry) }
+}
+
 export const DEFAULT_QUALITY = 80
 
 export const IDENTITY_GEOMETRY: Geometry = {
