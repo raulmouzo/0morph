@@ -1,9 +1,10 @@
-import { Check, Plus, X } from "lucide-react"
+import { Check, Loader2, Plus, X } from "lucide-react"
 
 import { MAX_ASSETS, type Asset } from "@/components/asset-provider"
 import { Button } from "@/components/ui/button"
 import { selectModeOf, type SelectMode } from "@/lib/selection"
 import { cn } from "@/lib/utils"
+import type { ImportStatus } from "./use-import-status"
 
 /**
  * Thumbnails of every loaded image: pick the ones to edit (Shift/Ctrl/⌘ +
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils"
  */
 export function AssetStrip({
   assets,
+  statuses,
   skipped,
   activeId,
   editing,
@@ -21,6 +23,7 @@ export function AssetStrip({
   onRemove,
 }: {
   assets: Asset[]
+  statuses: Record<string, ImportStatus>
   /** Files just left out because of the limit. */
   skipped: number
   /** The previewed image. */
@@ -82,17 +85,29 @@ export function AssetStrip({
         {assets.map((asset) => {
           const active = asset.id === activeId
           const selected = editing.has(asset.id)
+          const status = statuses[asset.id] ?? { status: "queued" }
+          const label =
+            status.status === "error"
+              ? "Failed"
+              : status.status === "ready"
+                ? "Ready"
+                : status.status === "decoding"
+                  ? "Decoding…"
+                  : "Queued"
           return (
-            <li key={asset.id} className="relative shrink-0">
+            <li key={asset.id} className="relative w-24 shrink-0">
               <button
                 type="button"
-                aria-label={`Edit ${asset.file.name}`}
+                aria-label={`Edit ${asset.file.name} · ${label}`}
                 aria-pressed={selected}
                 aria-current={active || undefined}
+                aria-describedby={
+                  status.status === "error" ? `import-${asset.id}` : undefined
+                }
                 title="Shift + click or Ctrl/⌘ + click to select several"
                 onClick={(event) => onSelect(asset.id, selectModeOf(event))}
                 className={cn(
-                  "relative block size-16 overflow-hidden rounded-md border-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "relative block h-16 w-full overflow-hidden rounded-md border-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                   active
                     ? "border-primary"
                     : selected
@@ -101,10 +116,7 @@ export function AssetStrip({
                 )}
               >
                 {/* Placeholder while a large image decodes. */}
-                <span
-                  aria-hidden
-                  className="absolute inset-0 animate-pulse bg-muted"
-                />
+                <span aria-hidden className="absolute inset-0 bg-muted" />
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={asset.previewUrl}
@@ -112,6 +124,34 @@ export function AssetStrip({
                   className="relative size-full object-cover"
                 />
               </button>
+              <p
+                role="status"
+                className="mt-1 flex items-center gap-1 font-mono text-[0.65rem] text-muted-foreground"
+              >
+                {status.status === "decoding" && (
+                  <Loader2
+                    className="size-3 motion-safe:animate-spin"
+                    aria-hidden
+                  />
+                )}
+                {status.status === "ready" && (
+                  <Check className="size-3" aria-hidden />
+                )}
+                {status.status === "error" && (
+                  <X className="size-3" aria-hidden />
+                )}
+                <span className="sr-only">{asset.file.name}: </span>
+                {label}
+              </p>
+              {status.status === "error" && (
+                <p
+                  id={`import-${asset.id}`}
+                  tabIndex={0}
+                  className="mt-1 max-h-20 overflow-y-auto text-xs break-words text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  {status.message}
+                </p>
+              )}
               <button
                 type="button"
                 aria-label={`Remove ${asset.file.name}`}

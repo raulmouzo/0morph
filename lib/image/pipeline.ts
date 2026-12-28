@@ -171,9 +171,16 @@ function encode(
 export function render(
   source: Vips.Image,
   recipe: ImageRecipe,
-  { preview = false }: { preview?: boolean } = {}
+  {
+    preview = false,
+    onPhase,
+  }: {
+    preview?: boolean
+    onPhase?: (phase: "processing" | "encoding") => void
+  } = {}
 ): RenderResult {
   return withOwned((own) => {
+    onPhase?.("processing")
     let image = applyGeometry(source, recipe.geometry, own)
     if (recipe.encoding.stripMetadata && hasIcc(image)) {
       // Without its profile the image would be read as sRGB, which shifts
@@ -183,6 +190,7 @@ export function render(
     if (recipe.encoding.format === "jpeg" && image.hasAlpha()) {
       image = own(image.flatten({ background: JPEG_BACKGROUND }))
     }
+    onPhase?.("encoding")
     return {
       data: encode(image, recipe.encoding, preview),
       width: image.width,

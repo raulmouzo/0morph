@@ -3,6 +3,8 @@ import type {
   EngineCommands,
   EngineRequest,
   EngineResponse,
+  EngineEvent,
+  EnginePhase,
 } from "./engine-protocol"
 import { errorMessage } from "./engine-error"
 
@@ -10,6 +12,7 @@ type Success = EngineResponse & { ok: true }
 type Pending = {
   resolve: (response: Success) => void
   reject: (error: Error) => void
+  onPhase?: (phase: EnginePhase) => void
 }
 class FatalEngineError extends Error {}
 
@@ -35,22 +38,23 @@ export class ImageEngine {
       name: "image-engine",
     })
     this.#worker = worker
-    worker.addEventListener(
-      "message",
-      (event: MessageEvent<EngineResponse>) => {
-        if (worker !== this.#worker) return
-        const response = event.data
-        if (!response.ok && response.fatal) {
-          this.#discard(new FatalEngineError(errorMessage(response.error)))
-          return
-        }
-        const pending = this.#pending.get(response.id)
-        if (!pending) return
-        this.#pending.delete(response.id)
-        if (response.ok) pending.resolve(response)
-        else pending.reject(new Error(errorMessage(response.error)))
+    worker.addEventListener("message", (event: MessageEvent<EngineEvent>) => {
+      if (worker !== this.#worker) return
+      const response = event.data
+      if ("phase" in response) {
+        this.#pending.get(response.id)?.onPhase?.(response.phase)
+        return
       }
-    )
+      if (!response.ok && response.fatal) {
+        this.#discard(new FatalEngineError(errorMessage(response.error)))
+        return
+      }
+      const pending = this.#pending.get(response.id)
+      if (!pending) return
+      this.#pending.delete(response.id)
+      if (response.ok) pending.resolve(response)
+      else pending.reject(new Error(errorMessage(response.error)))
+    })
     const failed = () => {
       if (worker === this.#worker) {
         this.#discard(
@@ -67,11 +71,12 @@ export class ImageEngine {
   #send<C extends EngineCommand>(
     command: C,
     params: EngineCommands[C]["params"],
-    transfer: Transferable[] = []
+    transfer: Transferable[] = [],
+    onPhase?: (phase: EnginePhase) => void
   ) {
     const id = this.#nextId++
     return new Promise<Success>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject })
+      this.#pending.set(id, { resolve, reject, onPhase })
       try {
         this.#worker!.postMessage({ id, command, params } as EngineRequest, {
           transfer,
@@ -101,7 +106,8 @@ export class ImageEngine {
   call<C extends EngineCommand>(
     command: C,
     params: EngineCommands[C]["params"],
-    transfer: Transferable[] = []
+    transfer: Transferable[] = [],
+    onPhase?: (phase: EnginePhase) => void
   ): Promise<EngineCommands[C]["result"]> {
     // Keep compressed bytes before transferring their buffer to the worker.
     const source =
@@ -126,7 +132,12 @@ export class ImageEngine {
           }
           if (this.#disposed)
             throw new Error("The image engine has been closed")
-          const response = await this.#send(command, payload, transfers)
+          const response = await this.#send(
+            command,
+            payload,
+            transfers,
+            onPhase
+          )
           if (source)
             this.#sources.set(key, {
               blob: source,
