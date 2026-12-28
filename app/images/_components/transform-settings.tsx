@@ -12,7 +12,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { flipGeometry, rotateGeometry, type Geometry } from "@/lib/image/recipe"
+import {
+  flipGeometry,
+  rotateGeometry,
+  type Geometry,
+  type GeometryTransform,
+} from "@/lib/image/recipe"
 
 function ToolButton({
   label,
@@ -47,34 +52,42 @@ function ToolButton({
 
 export function TransformSettings({
   geometry,
-  onChange,
+  onTransform,
 }: {
   geometry: Geometry
-  onChange: (geometry: Geometry) => void
+  onTransform: (transform: GeometryTransform) => void
 }) {
   return (
     <div className="flex items-center gap-2">
       <ToolButton
         label="Rotate left"
         icon={RotateCcw}
-        onClick={() => onChange(rotateGeometry(geometry, "counterclockwise"))}
+        onClick={() =>
+          onTransform((current) => rotateGeometry(current, "counterclockwise"))
+        }
       />
       <ToolButton
         label="Rotate right"
         icon={RotateCw}
-        onClick={() => onChange(rotateGeometry(geometry, "clockwise"))}
+        onClick={() =>
+          onTransform((current) => rotateGeometry(current, "clockwise"))
+        }
       />
       <ToolButton
         label="Flip horizontally"
         icon={TrianglesCenterlineDashedVertical}
         pressed={geometry.flipHorizontal}
-        onClick={() => onChange(flipGeometry(geometry, "horizontal"))}
+        onClick={() =>
+          onTransform((current) => flipGeometry(current, "horizontal"))
+        }
       />
       <ToolButton
         label="Flip vertically"
         icon={TrianglesCenterlineDashedHorizontal}
         pressed={geometry.flipVertical}
-        onClick={() => onChange(flipGeometry(geometry, "vertical"))}
+        onClick={() =>
+          onTransform((current) => flipGeometry(current, "vertical"))
+        }
       />
     </div>
   )
