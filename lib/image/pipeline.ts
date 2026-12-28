@@ -73,18 +73,13 @@ export function openImage(
     const decoded = own(vips.Image.newFromBuffer(data))
     const upright = own(decoded.autorot())
     const info = readInfo(upright)
-    const scale = maxDimension
-      ? Math.min(1, maxDimension / Math.max(info.width, info.height))
-      : 1
     const preview =
-      scale < 1
-        ? resizeTo(
-            upright,
-            {
-              width: Math.max(1, Math.round(info.width * scale)),
-              height: Math.max(1, Math.round(info.height * scale)),
-            },
-            own
+      maxDimension && Math.max(info.width, info.height) > maxDimension
+        ? own(
+            vips.Image.thumbnailBuffer(data, maxDimension, {
+              height: maxDimension,
+              size: "down",
+            })
           )
         : upright
     return { image: preview.copyMemory(), info }

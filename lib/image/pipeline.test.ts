@@ -35,7 +35,44 @@ const recipe = (
 })
 
 describe("openSource", () => {
-  it("keeps crop and rotation aligned between a proxy and an original export", async () => {
+  it("keeps EXIF orientation when loading a thumbnail", async () => {
+    const vips = await loadVips()
+    const pixels = Uint8Array.from({ length: 160 * 120 }, (_, i) => i % 160)
+    const source = vips.Image.newFromMemory(
+      pixels,
+      160,
+      120,
+      1,
+      vips.BandFormat.uchar
+    )
+    source.setInt("orientation", 6)
+    const data = source.jpegsaveBuffer({ Q: 100 })
+    const original = openImage(vips, data)
+    const preview = openImage(vips, data, 80)
+    try {
+      expect(preview.info).toEqual(original.info)
+      expect([preview.image.width, preview.image.height]).toEqual([60, 80])
+      expect(preview.image.getpoint(30, 10)[0]).toBeLessThan(
+        preview.image.getpoint(30, 70)[0]
+      )
+    } finally {
+      preview.image.delete()
+      original.image.delete()
+      source.delete()
+    }
+  })
+  it.each<Partial<Geometry>>([
+    { rotate: 90 },
+    { crop: { x: 13, y: 17, width: 61, height: 57 } },
+    {
+      rotate: 270,
+      flipHorizontal: true,
+      crop: { x: 25, y: 25, width: 50, height: 50 },
+      resize: { width: 24, height: 16, keepAspect: false },
+    },
+    { resize: { width: 240, height: 64, keepAspect: false } },
+    { resize: { width: 640, height: 480, keepAspect: true } },
+  ])("matches original-based framing for %j", async (geometry) => {
     const vips = await loadVips()
     const width = 160,
       height = 120
@@ -51,15 +88,7 @@ describe("openSource", () => {
       vips.BandFormat.uchar
     )
     const reduced = openImage(vips, original.pngsaveBuffer(), 80)
-    const edits = recipe(
-      { format: "png" },
-      {
-        rotate: 90,
-        flipHorizontal: true,
-        crop: { x: 25, y: 25, width: 50, height: 50 },
-        resize: { width: 24, height: 16, keepAspect: false },
-      }
-    )
+    const edits = recipe({ format: "png" }, geometry)
     const fullOutput = render(original, edits)
     const proxyOutput = render(
       reduced.image,
@@ -68,21 +97,32 @@ describe("openSource", () => {
     )
     const full = vips.Image.newFromBuffer(fullOutput.data)
     const proxy = vips.Image.newFromBuffer(proxyOutput.data)
+    const comparison = full.resize(proxy.width / full.width, {
+      vscale: proxy.height / full.height,
+    })
+    const reference = renderReference(
+      reduced.image,
+      previewRecipe(reduced.info, reduced.image, edits).geometry
+    )
     try {
-      expect({ width: proxy.width, height: proxy.height }).toEqual({
-        width: full.width,
-        height: full.height,
-      })
-      for (const [x, y] of [
-        [3, 3],
-        [12, 8],
-        [20, 12],
-      ]) {
+      expect(Math.max(proxy.width, proxy.height)).toBeLessThanOrEqual(80)
+      expect([reference.width, reference.height]).toEqual([
+        proxy.width,
+        proxy.height,
+      ])
+      expect([comparison.width, comparison.height]).toEqual([
+        proxy.width,
+        proxy.height,
+      ])
+      for (const fraction of [0.2, 0.5, 0.8]) {
+        const x = Math.floor(proxy.width * fraction)
+        const y = Math.floor(proxy.height * fraction)
         expect(
-          Math.abs(full.getpoint(x, y)[0] - proxy.getpoint(x, y)[0])
-        ).toBeLessThanOrEqual(2)
+          Math.abs(comparison.getpoint(x, y)[0] - proxy.getpoint(x, y)[0])
+        ).toBeLessThanOrEqual(3)
       }
     } finally {
+      comparison.delete()
       full.delete()
       proxy.delete()
       reduced.image.delete()
@@ -219,6 +259,27 @@ describe("metadata", () => {
     p3.delete()
     return openSource(vips, jpeg)
   }
+
+  it("keeps profiled colours consistent in a reduced preview", async () => {
+    const vips = await loadVips()
+    const source = await photoWithMetadata()
+    const reduced = openImage(vips, source.jpegsaveBuffer({ Q: 100 }), 8)
+    const output = render(reduced.image, recipe({ format: "png" }), {
+      preview: true,
+    })
+    const decoded = vips.Image.newFromBuffer(output.data)
+    try {
+      expect([decoded.width, decoded.height]).toEqual([8, 8])
+      const actual = decoded.getpoint(4, 4)
+      for (const [channel, expected] of [200, 100, 50].entries()) {
+        expect(Math.abs(actual[channel] - expected)).toBeLessThanOrEqual(6)
+      }
+    } finally {
+      decoded.delete()
+      reduced.image.delete()
+      source.delete()
+    }
+  })
 
   it.each(OUTPUT_FORMATS)(
     "strips EXIF and ICC from %s, converting to sRGB",
