@@ -7,6 +7,7 @@ import type {
   EngineCommands,
   EngineRequest,
   EngineResponse,
+  EnginePhase,
 } from "./engine-protocol"
 import {
   openImage,
@@ -28,7 +29,8 @@ type CommandResult<C extends EngineCommand> = {
 type Handlers = {
   [C in EngineCommand]: (
     vips: VipsInstance,
-    params: EngineCommands[C]["params"]
+    params: EngineCommands[C]["params"],
+    onPhase: (phase: EnginePhase) => void
   ) => CommandResult<C>
 }
 
@@ -75,7 +77,7 @@ const handlers: Handlers = {
       },
     }
   },
-  render(_vips, { key, recipe }) {
+  render(_vips, { key, recipe }, onPhase) {
     const source = getSource(key)
     const plan = exportPlan(source.info, recipe)
     const effective = source.preview
@@ -84,7 +86,7 @@ const handlers: Handlers = {
     const risk = encodingMemoryRisk(source.image, effective)
     if (risk) throw new Error(risk)
     const output = transferable(
-      render(source.image, effective, { preview: source.preview })
+      render(source.image, effective, { preview: source.preview, onPhase })
     )
     return {
       ...output,
@@ -139,9 +141,13 @@ function handle(vips: VipsInstance, request: EngineRequest) {
   // correlate the two through the lookup, hence the cast.
   const handler = handlers[request.command] as (
     vips: VipsInstance,
-    params: EngineRequest["params"]
+    params: EngineRequest["params"],
+    onPhase: (phase: EnginePhase) => void
   ) => CommandResult<EngineCommand>
-  return handler(vips, request.params)
+  const onPhase = (phase: EnginePhase) =>
+    self.postMessage({ id: request.id, phase })
+  if (request.command === "open") onPhase("decoding")
+  return handler(vips, request.params, onPhase)
 }
 
 function respond(response: EngineResponse, transfer: Transferable[] = []) {

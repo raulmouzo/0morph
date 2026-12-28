@@ -37,6 +37,12 @@ export function uniqueNames(names: string[]) {
 /** One image of a batch and the edits to render it with. */
 export type BatchJob = { file: File; recipe: ImageRecipe }
 
+export type BatchStatus = {
+  index: number
+  phase: "decoding" | "processing" | "encoding" | "done"
+  result?: BatchResult
+}
+
 /**
  * Renders files sequentially in disposable runtimes so neither accumulated
  * codec memory nor a fatal batch error can break the preview engine.
@@ -46,10 +52,12 @@ export async function renderBatch(
   {
     signal,
     onProgress,
+    onStatus,
     createEngine = () => new ImageEngine(),
   }: {
     signal?: AbortSignal
     onProgress?: (done: number) => void
+    onStatus?: (status: BatchStatus) => void
     createEngine?: () => ImageEngine
   } = {}
 ): Promise<BatchResult[]> {
@@ -67,10 +75,13 @@ export async function renderBatch(
     const engine = createEngine()
     const abort = () => engine.dispose()
     signal?.addEventListener("abort", abort, { once: true })
+    onStatus?.({ index, phase: "decoding" })
     try {
       const data = await file.arrayBuffer()
       await engine.call("open", { key, data }, [data])
-      const output = await engine.call("render", { key, recipe })
+      const output = await engine.call("render", { key, recipe }, [], (phase) =>
+        onStatus?.({ index, phase })
+      )
       results.push({ ok: true, file, name, ...output })
     } catch (error) {
       signal?.throwIfAborted()
@@ -82,6 +93,7 @@ export async function renderBatch(
     }
     signal?.throwIfAborted()
     onProgress?.(index + 1)
+    onStatus?.({ index, phase: "done", result: results[index] })
   }
 
   return results

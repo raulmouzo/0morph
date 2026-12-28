@@ -36,6 +36,9 @@ export type EngineCommands = {
 
 export type EngineCommand = keyof EngineCommands
 
+export type EnginePhase = "decoding" | "processing" | "encoding"
+export type EngineEvent = EngineResponse | { id: number; phase: EnginePhase }
+
 export type EngineRequest = {
   [C in EngineCommand]: {
     id: number

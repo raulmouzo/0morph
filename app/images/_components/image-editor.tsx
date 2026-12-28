@@ -50,6 +50,7 @@ import { ImageStats } from "./image-stats"
 import { SettingsAccordion, type SectionId } from "./settings-accordion"
 import { useCropMode } from "./use-crop-mode"
 import { useEngineImage, useNativeImageSize } from "./use-engine-image"
+import { useImportStatus } from "./use-import-status"
 import { useReference, useRender } from "./use-render"
 import { WebPresetButton } from "./web-preset-button"
 
@@ -202,6 +203,7 @@ function Editor({
 
   const image = useEngineImage(file)
   const nativeSize = useNativeImageSize(previewUrl)
+  const importStatuses = useImportStatus(assets, selected.id, image)
   // Each image has its own recipe, starting from its own format.
   const [recipes, setRecipes] = useState<Record<string, ImageRecipe>>({})
   const recipeOf = (asset: Asset) =>
@@ -327,13 +329,24 @@ function Editor({
         Back
       </Button>
     ),
-    topCenter: busy && (
+    topCenter: (busy || image.status === "error") && (
       <span
         role="status"
-        className="flex items-center gap-1.5 rounded-md border border-border bg-background/85 px-2 py-1 font-mono text-[0.65rem] text-foreground uppercase backdrop-blur-sm"
+        className="flex max-w-48 items-center gap-1.5 rounded-md border border-border bg-background/85 px-2 py-1 font-mono text-[0.65rem] break-words text-foreground backdrop-blur-sm"
       >
-        <Loader2 className="size-3 animate-spin" aria-hidden />
-        Rendering
+        {image.status !== "error" && (
+          <Loader2
+            className="size-3 shrink-0 motion-safe:animate-spin"
+            aria-hidden
+          />
+        )}
+        <span className="min-w-0">
+          {image.status === "loading"
+            ? `${nativeSize ? "Preparing preview…" : "Decoding image…"} ${file.name}`
+            : image.status === "error"
+              ? `${file.name}: ${image.message}`
+              : "Rendering"}
+        </span>
       </span>
     ),
     topRight: fullscreen.active && !settingsOpen && (
@@ -435,6 +448,7 @@ function Editor({
         {!cropMode.active && (
           <AssetStrip
             assets={assets}
+            statuses={importStatuses}
             skipped={skipped}
             activeId={selected.id}
             editing={editing}
@@ -451,6 +465,7 @@ function Editor({
             onRemove={onRemove}
           />
         )}
+        <BatchExport jobs={jobs} shared={uniform} />
       </div>
 
       <aside
@@ -574,7 +589,6 @@ function Editor({
             downloadLabel={batch ? "Download this image" : "Download"}
           />
         </div>
-        {batch && <BatchExport jobs={jobs} shared={uniform} />}
       </aside>
     </div>
   )

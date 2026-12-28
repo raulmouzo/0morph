@@ -42,6 +42,33 @@ function engine() {
 }
 
 describe("engine recovery", () => {
+  it("keeps a request pending while phase events arrive", async () => {
+    const client = engine()
+    await client.call("open", { key: "photo", data: new ArrayBuffer(1) })
+    const worker = TestWorker.instances[0]
+    const onPhase = vi.fn()
+    worker.respond = (request) => {
+      for (const phase of ["processing", "encoding"]) {
+        worker.dispatchEvent(
+          new MessageEvent("message", { data: { id: request.id, phase } })
+        )
+      }
+      return {
+        ok: true,
+        result: { data: new ArrayBuffer(2), width: 1, height: 2 },
+      }
+    }
+    const result = await client.call(
+      "render",
+      { key: "photo", recipe: initialRecipe("image/png") },
+      [],
+      onPhase
+    )
+    expect(onPhase.mock.calls).toEqual([["processing"], ["encoding"]])
+    expect(result.height).toBe(2)
+    client.dispose()
+  })
+
   it("retries a failed open with intact bytes after the first transfer", async () => {
     const client = engine()
     const original = TestWorker.prototype.postMessage

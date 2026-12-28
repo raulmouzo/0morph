@@ -25,6 +25,53 @@ describe("uniqueNames", () => {
 })
 
 describe("renderBatch", () => {
+  it("reports phases and failure reasons while keeping later files usable", async () => {
+    const statuses: string[] = []
+    let index = 0
+    const results = await renderBatch(
+      ["bad.png", "good.png"].map((name) => ({
+        file: new File(["x"], name),
+        recipe: initialRecipe("image/png"),
+      })),
+      {
+        onStatus: ({ index, phase, result }) =>
+          statuses.push(
+            `${index}:${phase}${result && !result.ok ? `:${result.error}` : ""}`
+          ),
+        createEngine: () => {
+          const current = index++
+          return {
+            dispose: () => {},
+            call: async (
+              command: string,
+              _params: unknown,
+              _transfer: unknown,
+              onPhase?: (phase: string) => void
+            ) => {
+              if (!current && command === "open")
+                throw new Error("Unreadable image")
+              if (command === "render") {
+                onPhase?.("processing")
+                onPhase?.("encoding")
+                return { data: new ArrayBuffer(1), width: 1, height: 1 }
+              }
+              return null
+            },
+          } as unknown as ImageEngine
+        },
+      }
+    )
+    expect(statuses).toEqual([
+      "0:decoding",
+      "0:done:Unreadable image",
+      "1:decoding",
+      "1:processing",
+      "1:encoding",
+      "1:done",
+    ])
+    expect(results.map((result) => result.ok)).toEqual([false, true])
+  })
+
   it("disposes failed runtimes and continues with a fresh engine for the next file", async () => {
     const instances: { dispose: ReturnType<typeof vi.fn> }[] = []
     const results = await renderBatch(
